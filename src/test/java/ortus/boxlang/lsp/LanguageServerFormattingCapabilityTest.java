@@ -170,6 +170,7 @@ class LanguageServerFormattingCapabilityTest extends BaseTest {
 
 			assertThat( provider.getFileDiagnostics( testProjectRoot.resolve( "ignored-folder/ShouldNotReport.bx" ).toUri() ) ).isEmpty();
 		} finally {
+			server.shutdown().get( 5, TimeUnit.SECONDS );
 			provider.setWorkspaceFolders( savedFolders );
 			LintConfigLoader.invalidate();
 		}
@@ -234,6 +235,7 @@ class LanguageServerFormattingCapabilityTest extends BaseTest {
 			    .isNotEmpty();
 			assertThat( client.getConfigurationRequests() ).isEqualTo( 1 );
 		} finally {
+			server.shutdown().get( 5, TimeUnit.SECONDS );
 			provider.remove( documentPath.toUri() );
 			provider.setWorkspaceFolders( savedFolders );
 			provider.setUserSettings( savedSettings );
@@ -278,6 +280,7 @@ class LanguageServerFormattingCapabilityTest extends BaseTest {
 			    .anyMatch( diagnostic -> diagnostic.getCode() != null && "invalidExtends".equals( diagnostic.getCode().getLeft() ) ) ).getDiagnostics() )
 			    .isNotEmpty();
 		} finally {
+			server.shutdown().get( 5, TimeUnit.SECONDS );
 			provider.remove( documentPath.toUri() );
 			provider.setWorkspaceFolders( savedFolders );
 			provider.setUserSettings( savedSettings );
@@ -330,6 +333,7 @@ class LanguageServerFormattingCapabilityTest extends BaseTest {
 			assertThat( paramsPublished.getDiagnostics() ).isNotEmpty();
 			assertThat( paramsPublished.getDiagnostics().stream().allMatch( diagnostic -> diagnostic.getRange().getEnd().getLine() == 0 ) ).isTrue();
 		} finally {
+			server.shutdown().get( 5, TimeUnit.SECONDS );
 			provider.remove( documentPath.toUri() );
 			provider.setWorkspaceFolders( savedFolders );
 			provider.setUserSettings( savedSettings );
@@ -387,6 +391,7 @@ class LanguageServerFormattingCapabilityTest extends BaseTest {
 			assertThat( paramsPublished.getDiagnostics() ).isNotEmpty();
 			assertThat( paramsPublished.getDiagnostics().stream().allMatch( diagnostic -> diagnostic.getRange().getEnd().getLine() == 0 ) ).isTrue();
 		} finally {
+			server.shutdown().get( 5, TimeUnit.SECONDS );
 			provider.remove( documentPath.toUri() );
 			provider.setWorkspaceFolders( savedFolders );
 			provider.setUserSettings( savedSettings );
@@ -452,6 +457,7 @@ class LanguageServerFormattingCapabilityTest extends BaseTest {
 			assertThat( refreshed.getDiagnostics().stream()
 			    .noneMatch( diagnostic -> diagnostic.getCode() != null && "invalidExtends".equals( diagnostic.getCode().getLeft() ) ) ).isTrue();
 		} finally {
+			server.shutdown().get( 5, TimeUnit.SECONDS );
 			provider.trackDocumentClose( potentialPath.toUri() );
 			provider.trackDocumentClose( applicationPath.toUri() );
 			provider.setWorkspaceFolders( savedFolders );
@@ -528,6 +534,7 @@ class LanguageServerFormattingCapabilityTest extends BaseTest {
 			assertThat( reverted.getDiagnostics().stream()
 			    .anyMatch( diagnostic -> diagnostic.getCode() != null && "invalidExtends".equals( diagnostic.getCode().getLeft() ) ) ).isTrue();
 		} finally {
+			server.shutdown().get( 5, TimeUnit.SECONDS );
 			provider.trackDocumentClose( potentialPath.toUri() );
 			provider.trackDocumentClose( boxlangJsonPath.toUri() );
 			provider.setWorkspaceFolders( savedFolders );
@@ -585,6 +592,7 @@ class LanguageServerFormattingCapabilityTest extends BaseTest {
 			    .anyMatch( diagnostic -> diagnostic.getCode() != null && "invalidExtends".equals( diagnostic.getCode().getLeft() ) ) ).getDiagnostics() )
 			    .isNotEmpty();
 		} finally {
+			server.shutdown().get( 5, TimeUnit.SECONDS );
 			configFuture.complete( List.<Object>of( createLspSettings( true ), new JsonObject() ) );
 			executor.shutdownNow();
 			provider.remove( documentPath.toUri() );

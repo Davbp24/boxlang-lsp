@@ -66,6 +66,8 @@ dependencies {
 	// JSON parsing for diagnostic configuration - use older version compatible with BoxLang jackson-jr
 	implementation "com.fasterxml.jackson.core:jackson-databind:2.21.0"
 	implementation "org.eclipse.jgit:org.eclipse.jgit:7.7.1.202607240634-r"
+	// Native FSEvents on macOS; Java NIO on Linux/Windows for LSP watcher fallback.
+	implementation "io.methvin:directory-watcher:0.19.1"
 
     // https://mvnrepository.com/artifact/org.eclipse.lsp4j/org.eclipse.lsp4j
     implementation "org.eclipse.lsp4j:org.eclipse.lsp4j:1.0.0"
