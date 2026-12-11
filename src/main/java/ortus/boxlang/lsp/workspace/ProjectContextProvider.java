@@ -1454,7 +1454,7 @@ public class ProjectContextProvider {
 			return highlights;
 		}
 
-		BoxNode	target	= findReferenceTarget( docURI, pos ).orElse( null );
+		BoxNode target = findReferenceTarget( docURI, pos ).orElse( null );
 		// cursor on an arg like total in object.consume(total) gives back the whole call,
 		// so grab the identifier under the cursor instead
 		if ( target instanceof BoxMethodInvocation || target instanceof BoxFunctionInvocation ) {
@@ -1593,8 +1593,8 @@ public class ProjectContextProvider {
 			if ( id.getPosition() == null || !isVariableUse( id ) ) {
 				continue;
 			}
-			int line = id.getPosition().getStart().getLine() - 1;
-			int col  = id.getPosition().getStart().getColumn();
+			int	line	= id.getPosition().getStart().getLine() - 1;
+			int	col		= id.getPosition().getStart().getColumn();
 			if ( containsPosition( new Range( new Position( line, col ), new Position( line, col + id.getName().length() ) ), pos ) ) {
 				return id;
 			}
