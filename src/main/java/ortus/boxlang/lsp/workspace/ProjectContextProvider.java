@@ -1455,9 +1455,14 @@ public class ProjectContextProvider {
 		}
 
 		BoxNode	target	= findReferenceTarget( docURI, pos ).orElse( null );
-		String	name;
+		// cursor on an arg like total in object.consume(total) gives back the whole call,
+		// so grab the identifier under the cursor instead
+		if ( target instanceof BoxMethodInvocation || target instanceof BoxFunctionInvocation ) {
+			target = identifierAt( target, pos );
+		}
+		String name;
 		if ( target instanceof BoxIdentifier identifier ) {
-			if ( isMemberAccessName( identifier ) ) {
+			if ( !isVariableUse( identifier ) ) {
 				return highlights;
 			}
 			name = identifier.getName();
@@ -1495,7 +1500,7 @@ public class ProjectContextProvider {
 			addHighlightRange( ranges, parameterNameRange( parameter ) );
 		}
 		for ( BoxIdentifier id : getDirectFunctionDescendants( function, BoxIdentifier.class ) ) {
-			if ( !name.equalsIgnoreCase( id.getName() ) || isMemberAccessName( id ) ) {
+			if ( !name.equalsIgnoreCase( id.getName() ) || !isVariableUse( id ) ) {
 				continue;
 			}
 			if ( id.getPosition() != null ) {
@@ -1555,6 +1560,46 @@ public class ProjectContextProvider {
 		for ( BoxNode child : node.getChildren() ) {
 			collectDirectFunctionDescendants( child, type, descendants );
 		}
+	}
+
+	/**
+	 * True if the identifier is an actual variable use. Skips stuff that just shares the name:
+	 * <code>object.total</code>, <code>object.total()</code>, and the key in <code>{total: 1}</code>.
+	 */
+	private boolean isVariableUse( BoxIdentifier identifier ) {
+		BoxNode parent = identifier.getParent();
+		if ( isMemberAccessName( identifier ) ) {
+			return false;
+		}
+		if ( parent instanceof BoxMethodInvocation methodInvocation && ( Object ) methodInvocation.getName() == identifier ) {
+			return false;
+		}
+		if ( parent instanceof ortus.boxlang.compiler.ast.expression.BoxStructLiteral struct ) {
+			List<? extends BoxNode> values = struct.getValues();
+			for ( int i = 0; i < values.size(); i += 2 ) {
+				if ( values.get( i ) == identifier ) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Identifier under the cursor inside a call (not the method name), or null.
+	 */
+	private BoxIdentifier identifierAt( BoxNode call, Position pos ) {
+		for ( BoxIdentifier id : call.getDescendantsOfType( BoxIdentifier.class ) ) {
+			if ( id.getPosition() == null || !isVariableUse( id ) ) {
+				continue;
+			}
+			int line = id.getPosition().getStart().getLine() - 1;
+			int col  = id.getPosition().getStart().getColumn();
+			if ( containsPosition( new Range( new Position( line, col ), new Position( line, col + id.getName().length() ) ), pos ) ) {
+				return id;
+			}
+		}
+		return null;
 	}
 
 	/**
