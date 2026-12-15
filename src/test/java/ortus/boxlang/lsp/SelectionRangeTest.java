@@ -121,6 +121,262 @@ public class SelectionRangeTest extends BaseTest {
 	}
 
 	@Test
+	void memberAccessChainExpandsOneLinkAtATime() throws Exception {
+		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
+		String						uri		= open( svc, write( "memberAccessChain.bxs", "var y = foo.bar.baz;" ) );
+
+		// Cursor on foo, then bar, then baz. Each link only adds the parts to its left.
+		List<SelectionRange>		ranges	= request( svc, uri, new Position( 0, 9 ), new Position( 0, 13 ), new Position( 0, 17 ) );
+
+		assertThat( chain( ranges.get( 0 ) ) ).containsExactly(
+		    range( 0, 8, 0, 11 ), // foo
+		    range( 0, 8, 0, 15 ), // foo.bar
+		    range( 0, 8, 0, 19 ), // foo.bar.baz
+		    range( 0, 4, 0, 19 ), // y = foo.bar.baz
+		    range( 0, 0, 0, 19 ), // var y = foo.bar.baz
+		    range( 0, 0, 0, 20 )  // script
+		).inOrder();
+		assertThat( chain( ranges.get( 1 ) ) ).containsExactly(
+		    range( 0, 12, 0, 15 ), // bar
+		    range( 0, 8, 0, 15 ),  // foo.bar
+		    range( 0, 8, 0, 19 ),  // foo.bar.baz
+		    range( 0, 4, 0, 19 ),  // y = foo.bar.baz
+		    range( 0, 0, 0, 19 ),  // var y = foo.bar.baz
+		    range( 0, 0, 0, 20 )   // script
+		).inOrder();
+		assertThat( chain( ranges.get( 2 ) ) ).containsExactly(
+		    range( 0, 16, 0, 19 ), // baz
+		    range( 0, 8, 0, 19 ),  // foo.bar.baz
+		    range( 0, 4, 0, 19 ),  // y = foo.bar.baz
+		    range( 0, 0, 0, 19 ),  // var y = foo.bar.baz
+		    range( 0, 0, 0, 20 )   // script
+		).inOrder();
+		for ( SelectionRange selection : ranges ) {
+			assertStrictlyNested( selection );
+		}
+	}
+
+	@Test
+	void memberAccessCursorAtBoundariesPicksTheTouchedName() throws Exception {
+		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
+		String						uri		= open( svc, write( "memberAccessBoundaries.bxs", "var x = foo.bar;" ) );
+
+		// Before the f in foo, right after foo (before the dot), and right after bar (before the semicolon).
+		List<SelectionRange>		ranges	= request( svc, uri, new Position( 0, 8 ), new Position( 0, 11 ), new Position( 0, 15 ) );
+
+		assertThat( ranges.get( 0 ).getRange() ).isEqualTo( range( 0, 8, 0, 11 ) );  // foo
+		assertThat( ranges.get( 1 ).getRange() ).isEqualTo( range( 0, 8, 0, 11 ) );  // foo
+		assertThat( ranges.get( 2 ).getRange() ).isEqualTo( range( 0, 12, 0, 15 ) ); // bar
+		for ( SelectionRange selection : ranges ) {
+			assertThat( chain( selection ) ).contains( range( 0, 8, 0, 15 ) ); // foo.bar
+			assertStrictlyNested( selection );
+		}
+	}
+
+	@Test
+	void safeNavigationMemberAccessStartsWithReceiver() throws Exception {
+		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
+		String						uri		= open( svc, write( "safeNavigation.bxs", "var o = foo?.bar;" ) );
+
+		List<SelectionRange>		ranges	= request( svc, uri, new Position( 0, 9 ) );
+
+		assertThat( chain( ranges.get( 0 ) ) ).containsExactly(
+		    range( 0, 8, 0, 11 ), // foo
+		    range( 0, 8, 0, 16 ), // foo?.bar
+		    range( 0, 4, 0, 16 ), // o = foo?.bar
+		    range( 0, 0, 0, 16 ), // var o = foo?.bar
+		    range( 0, 0, 0, 17 )  // script
+		).inOrder();
+		assertStrictlyNested( ranges.get( 0 ) );
+	}
+
+	@Test
+	void arrayAccessExpandsFromReceiverAndFromIndex() throws Exception {
+		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
+		String						uri		= open( svc, write( "arrayAccess.bxs", "var z = items[ i ];" ) );
+
+		// Cursor on the t in items, then on i.
+		List<SelectionRange>		ranges	= request( svc, uri, new Position( 0, 9 ), new Position( 0, 15 ) );
+
+		assertThat( chain( ranges.get( 0 ) ) ).containsExactly(
+		    range( 0, 8, 0, 13 ), // items
+		    range( 0, 8, 0, 18 ), // items[ i ]
+		    range( 0, 4, 0, 18 ), // z = items[ i ]
+		    range( 0, 0, 0, 18 ), // var z = items[ i ]
+		    range( 0, 0, 0, 19 )  // script
+		).inOrder();
+		assertThat( chain( ranges.get( 1 ) ) ).containsExactly(
+		    range( 0, 15, 0, 16 ), // i
+		    range( 0, 8, 0, 18 ),  // items[ i ]
+		    range( 0, 4, 0, 18 ),  // z = items[ i ]
+		    range( 0, 0, 0, 18 ),  // var z = items[ i ]
+		    range( 0, 0, 0, 19 )   // script
+		).inOrder();
+		assertStrictlyNested( ranges.get( 0 ) );
+		assertStrictlyNested( ranges.get( 1 ) );
+	}
+
+	@Test
+	void methodCallExpandsFromReceiverNameAndArguments() throws Exception {
+		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
+		String						uri		= open( svc, write( "methodCall.bxs", "var m = foo.bar( a, \"s\" );" ) );
+
+		// Cursor on foo, on the method name bar, and inside the string argument.
+		List<SelectionRange>		ranges	= request( svc, uri, new Position( 0, 9 ), new Position( 0, 13 ), new Position( 0, 21 ) );
+
+		assertThat( chain( ranges.get( 0 ) ) ).containsExactly(
+		    range( 0, 8, 0, 11 ), // foo
+		    range( 0, 8, 0, 25 ), // foo.bar( a, "s" )
+		    range( 0, 4, 0, 25 ), // m = foo.bar( a, "s" )
+		    range( 0, 0, 0, 25 ), // var m = foo.bar( a, "s" )
+		    range( 0, 0, 0, 26 )  // script
+		).inOrder();
+		assertThat( chain( ranges.get( 1 ) ) ).containsAtLeast(
+		    range( 0, 12, 0, 15 ), // bar
+		    range( 0, 8, 0, 25 )   // foo.bar( a, "s" )
+		).inOrder();
+		assertThat( ranges.get( 1 ).getRange() ).isEqualTo( range( 0, 12, 0, 15 ) );
+		assertThat( chain( ranges.get( 2 ) ) ).containsExactly(
+		    range( 0, 20, 0, 23 ), // "s"
+		    range( 0, 8, 0, 25 ),  // foo.bar( a, "s" )
+		    range( 0, 4, 0, 25 ),  // m = foo.bar( a, "s" )
+		    range( 0, 0, 0, 25 ),  // var m = foo.bar( a, "s" )
+		    range( 0, 0, 0, 26 )   // script
+		).inOrder();
+		for ( SelectionRange selection : ranges ) {
+			assertStrictlyNested( selection );
+		}
+	}
+
+	@Test
+	void mixedCallMemberAndArrayChainStartsAtReceiver() throws Exception {
+		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
+		String						uri		= open( svc, write( "mixedChain.bxs", "var n = obj.go( 1 ).next[ \"k\" ];" ) );
+
+		// Cursor on obj, then inside the "k" key.
+		List<SelectionRange>		ranges	= request( svc, uri, new Position( 0, 9 ), new Position( 0, 27 ) );
+
+		assertThat( chain( ranges.get( 0 ) ) ).containsExactly(
+		    range( 0, 8, 0, 11 ), // obj
+		    range( 0, 8, 0, 19 ), // obj.go( 1 )
+		    range( 0, 8, 0, 24 ), // obj.go( 1 ).next
+		    range( 0, 8, 0, 31 ), // obj.go( 1 ).next[ "k" ]
+		    range( 0, 4, 0, 31 ), // n = ...
+		    range( 0, 0, 0, 31 ), // var n = ...
+		    range( 0, 0, 0, 32 )  // script
+		).inOrder();
+		assertThat( chain( ranges.get( 1 ) ) ).containsExactly(
+		    range( 0, 26, 0, 29 ), // "k"
+		    range( 0, 8, 0, 31 ),  // obj.go( 1 ).next[ "k" ]
+		    range( 0, 4, 0, 31 ),  // n = ...
+		    range( 0, 0, 0, 31 ),  // var n = ...
+		    range( 0, 0, 0, 32 )   // script
+		).inOrder();
+		assertStrictlyNested( ranges.get( 0 ) );
+		assertStrictlyNested( ranges.get( 1 ) );
+	}
+
+	@Test
+	void staticAccessAndStaticCallStartWithClassName() throws Exception {
+		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
+		String						uri		= open( svc, write( "staticAccess.bxs", "var c = Foo::bar;\nvar d = Foo::go( 1 );" ) );
+
+		List<SelectionRange>		ranges	= request( svc, uri, new Position( 0, 9 ), new Position( 0, 14 ), new Position( 1, 9 ) );
+
+		assertThat( chain( ranges.get( 0 ) ) ).containsAtLeast(
+		    range( 0, 8, 0, 11 ), // Foo
+		    range( 0, 8, 0, 16 ), // Foo::bar
+		    range( 0, 4, 0, 16 ), // c = Foo::bar
+		    range( 0, 0, 0, 16 )  // var c = Foo::bar
+		).inOrder();
+		assertThat( ranges.get( 0 ).getRange() ).isEqualTo( range( 0, 8, 0, 11 ) );
+		assertThat( chain( ranges.get( 1 ) ) ).containsAtLeast(
+		    range( 0, 13, 0, 16 ), // bar
+		    range( 0, 8, 0, 16 )   // Foo::bar
+		).inOrder();
+		assertThat( ranges.get( 1 ).getRange() ).isEqualTo( range( 0, 13, 0, 16 ) );
+		assertThat( chain( ranges.get( 2 ) ) ).containsAtLeast(
+		    range( 1, 8, 1, 11 ), // Foo
+		    range( 1, 8, 1, 20 ), // Foo::go( 1 )
+		    range( 1, 4, 1, 20 ), // d = Foo::go( 1 )
+		    range( 1, 0, 1, 20 )  // var d = Foo::go( 1 )
+		).inOrder();
+		assertThat( ranges.get( 2 ).getRange() ).isEqualTo( range( 1, 8, 1, 11 ) );
+		for ( SelectionRange selection : ranges ) {
+			assertStrictlyNested( selection );
+		}
+	}
+
+	@Test
+	void memberAccessOnCallResultAndInsideCallArgument() throws Exception {
+		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
+		String						uri		= open( svc, write( "nestedCalls.bxs", "var f = getUser( 1 ).name;\nvar a = getUser( foo.bar );" ) );
+
+		// Cursor on the 1 passed to getUser, then on foo inside the argument.
+		List<SelectionRange>		ranges	= request( svc, uri, new Position( 0, 17 ), new Position( 1, 18 ) );
+
+		assertThat( chain( ranges.get( 0 ) ) ).containsAtLeast(
+		    range( 0, 17, 0, 18 ), // 1
+		    range( 0, 8, 0, 20 ),  // getUser( 1 )
+		    range( 0, 8, 0, 25 ),  // getUser( 1 ).name
+		    range( 0, 4, 0, 25 ),  // f = getUser( 1 ).name
+		    range( 0, 0, 0, 25 )   // var f = getUser( 1 ).name
+		).inOrder();
+		assertThat( ranges.get( 0 ).getRange() ).isEqualTo( range( 0, 17, 0, 18 ) );
+		assertThat( chain( ranges.get( 1 ) ) ).containsAtLeast(
+		    range( 1, 17, 1, 20 ), // foo
+		    range( 1, 17, 1, 24 ), // foo.bar
+		    range( 1, 8, 1, 26 ),  // getUser( foo.bar )
+		    range( 1, 4, 1, 26 ),  // a = getUser( foo.bar )
+		    range( 1, 0, 1, 26 )   // var a = getUser( foo.bar )
+		).inOrder();
+		assertThat( ranges.get( 1 ).getRange() ).isEqualTo( range( 1, 17, 1, 20 ) );
+		assertStrictlyNested( ranges.get( 0 ) );
+		assertStrictlyNested( ranges.get( 1 ) );
+	}
+
+	@Test
+	void memberAccessChainSpanningLinesStartsAtReceiver() throws Exception {
+		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
+		String						uri		= open( svc, write( "multiLineChain.bxs", "var t = foo\n    .bar\n    .baz();" ) );
+
+		// Cursor on the a in bar, on the second line.
+		List<SelectionRange>		ranges	= request( svc, uri, new Position( 1, 6 ) );
+
+		assertThat( chain( ranges.get( 0 ) ) ).containsExactly(
+		    range( 1, 5, 1, 8 ),  // bar
+		    range( 0, 8, 1, 8 ),  // foo .bar
+		    range( 0, 8, 2, 10 ), // foo .bar .baz()
+		    range( 0, 4, 2, 10 ), // t = ...
+		    range( 0, 0, 2, 10 ), // var t = ...
+		    range( 0, 0, 2, 11 )  // script
+		).inOrder();
+		assertStrictlyNested( ranges.get( 0 ) );
+	}
+
+	@Test
+	void memberAccessInAnnotatedMethodDoesNotPullInDocComment() throws Exception {
+		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
+		String						uri		= open( svc, write( "annotated.bx",
+		    "class {\n\n\t/**\n\t * Loads the user.\n\t */\n\t@cached( true )\n\tfunction load() {\n\t\tvar x = foo.bar;\n\t}\n}\n" ) );
+
+		// Line 8: "var x = foo.bar;" with the cursor on the first o in foo.
+		List<SelectionRange>		ranges	= request( svc, uri, new Position( 7, 11 ) );
+
+		// The function step starts at its annotation, as before this change; the doc comment
+		// above it and the annotation are not merged into any of the expression steps.
+		assertThat( chain( ranges.get( 0 ) ) ).containsExactly(
+		    range( 7, 10, 7, 13 ), // foo
+		    range( 7, 10, 7, 17 ), // foo.bar
+		    range( 7, 6, 7, 17 ),  // x = foo.bar
+		    range( 7, 2, 7, 17 ),  // var x = foo.bar
+		    range( 5, 1, 8, 2 ),   // @cached( true ) function load() { ... }
+		    range( 0, 0, 9, 1 )    // class { ... }
+		).inOrder();
+		assertStrictlyNested( ranges.get( 0 ) );
+	}
+
+	@Test
 	void nestedExpressionChainEachParentStrictlyContainsItsChild() throws Exception {
 		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
 		String						uri		= open( svc, SELECTION_BX );

@@ -9,6 +9,9 @@ import org.eclipse.lsp4j.Range;
 import org.eclipse.lsp4j.SelectionRange;
 
 import ortus.boxlang.compiler.ast.BoxNode;
+import ortus.boxlang.compiler.ast.expression.BoxAccess;
+import ortus.boxlang.compiler.ast.expression.BoxMethodInvocation;
+import ortus.boxlang.compiler.ast.expression.BoxStaticMethodInvocation;
 
 /**
  * Builds textDocument/selectionRange results from a document's AST.
@@ -48,11 +51,11 @@ public class SelectionRangeProvider {
 
 		List<Range> ranges = new ArrayList<>();
 		for ( BoxNode node = innermost; node != null; node = node.getParent() ) {
-			if ( node.getPosition() == null ) {
+			Range range = selectionRange( node );
+			if ( range == null ) {
 				continue;
 			}
 
-			Range range = BLASTTools.positionToRange( node.getPosition() );
 			if ( ranges.isEmpty() || strictlyContains( range, ranges.get( ranges.size() - 1 ) ) ) {
 				ranges.add( range );
 			}
@@ -96,17 +99,50 @@ public class SelectionRangeProvider {
 	// Checks a node's range against an LSP position. Ranges are end-exclusive; with
 	// includeEnd, a cursor sitting just after the last character also counts as inside.
 	private static boolean contains( BoxNode node, Position position, boolean includeEnd ) {
-		if ( node == null || node.getPosition() == null ) {
+		Range range = selectionRange( node );
+		if ( range == null ) {
 			return false;
 		}
 
-		Range range = BLASTTools.positionToRange( node.getPosition() );
 		if ( compare( position, range.getStart() ) < 0 ) {
 			return false;
 		}
 
 		int endComparison = compare( position, range.getEnd() );
 		return includeEnd ? endComparison <= 0 : endComparison < 0;
+	}
+
+	// The range a node covers when selected. The parser records member access, array access and
+	// method calls with only their trailing part (".bar", "[1]", ".go()"), so for those nodes the
+	// range is stretched back to the start of the receiver they are called on. Without this the
+	// receiver ("foo" in "foo.bar") sits outside its parent and is never reached, and the chain
+	// skips straight from the assignment to ".bar". Other nodes keep their own range, so things like
+	// annotations and doc comments attached to a function are not pulled into its selection.
+	private static Range selectionRange( BoxNode node ) {
+		if ( node == null || node.getPosition() == null ) {
+			return null;
+		}
+
+		Range	range		= BLASTTools.positionToRange( node.getPosition() );
+		Range	receiver	= selectionRange( receiverOf( node ) );
+		if ( receiver != null && compare( receiver.getStart(), range.getStart() ) < 0 ) {
+			range = new Range( receiver.getStart(), range.getEnd() );
+		}
+		return range;
+	}
+
+	// The expression a postfix access is applied to, or null for any other node.
+	private static BoxNode receiverOf( BoxNode node ) {
+		if ( node instanceof BoxAccess access ) {
+			return access.getContext();
+		}
+		if ( node instanceof BoxMethodInvocation invocation ) {
+			return invocation.getObj();
+		}
+		if ( node instanceof BoxStaticMethodInvocation invocation ) {
+			return invocation.getObj();
+		}
+		return null;
 	}
 
 	private static boolean strictlyContains( Range outer, Range inner ) {
