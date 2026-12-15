@@ -30,6 +30,7 @@ import ortus.boxlang.lsp.formatting.FormattingCapabilityCoordinator;
 import ortus.boxlang.lsp.formatting.PrettyPrintRuntimeAdapter;
 import ortus.boxlang.lsp.lint.LintConfig;
 import ortus.boxlang.lsp.lint.LintConfigLoader;
+import ortus.boxlang.lsp.workspace.ConfigFileWatcher;
 import ortus.boxlang.lsp.workspace.ProjectContextProvider;
 
 class ProjectContextProviderFormattingTest extends BaseTest {
@@ -276,11 +277,11 @@ class ProjectContextProviderFormattingTest extends BaseTest {
 		WorkspaceFolder			folder			= new WorkspaceFolder();
 		folder.setUri( workspaceRoot.toUri().toString() );
 
-		try {
+		try ( ConfigFileWatcher configWatcher = new ConfigFileWatcher( provider::handleConfigFileChange ) ) {
 			provider.setWorkspaceFolders( List.of( folder ) );
 			provider.setLanguageClient( client );
 
-			provider.watchLSPConfig();
+			configWatcher.start( List.of( folder ), client, true );
 
 			assertThat( client.registrationRequests ).hasSize( 1 );
 			DidChangeWatchedFilesRegistrationOptions options = ( DidChangeWatchedFilesRegistrationOptions ) client.registrationRequests.getFirst()
@@ -755,6 +756,11 @@ class ProjectContextProviderFormattingTest extends BaseTest {
 		@Override
 		public CompletableFuture<Void> registerCapability( RegistrationParams params ) {
 			registrationRequests.add( params );
+			return CompletableFuture.completedFuture( null );
+		}
+
+		@Override
+		public CompletableFuture<Void> unregisterCapability( org.eclipse.lsp4j.UnregistrationParams params ) {
 			return CompletableFuture.completedFuture( null );
 		}
 

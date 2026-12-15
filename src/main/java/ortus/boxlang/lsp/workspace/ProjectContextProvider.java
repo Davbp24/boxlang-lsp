@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -26,7 +25,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
-import java.util.stream.Stream;
 
 import org.eclipse.lsp4j.CodeAction;
 import org.eclipse.lsp4j.CodeActionParams;
@@ -36,9 +34,7 @@ import org.eclipse.lsp4j.Command;
 import org.eclipse.lsp4j.CompletionItem;
 import org.eclipse.lsp4j.CompletionParams;
 import org.eclipse.lsp4j.Diagnostic;
-import org.eclipse.lsp4j.DidChangeWatchedFilesRegistrationOptions;
 import org.eclipse.lsp4j.DocumentSymbol;
-import org.eclipse.lsp4j.FileSystemWatcher;
 import org.eclipse.lsp4j.FormattingOptions;
 import org.eclipse.lsp4j.Hover;
 import org.eclipse.lsp4j.Location;
@@ -48,8 +44,6 @@ import org.eclipse.lsp4j.ParameterInformation;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.PublishDiagnosticsParams;
 import org.eclipse.lsp4j.Range;
-import org.eclipse.lsp4j.Registration;
-import org.eclipse.lsp4j.RegistrationParams;
 import org.eclipse.lsp4j.SelectionRange;
 import org.eclipse.lsp4j.SemanticTokens;
 import org.eclipse.lsp4j.SignatureHelp;
@@ -57,7 +51,6 @@ import org.eclipse.lsp4j.SignatureInformation;
 import org.eclipse.lsp4j.SymbolInformation;
 import org.eclipse.lsp4j.TextDocumentContentChangeEvent;
 import org.eclipse.lsp4j.TextEdit;
-import org.eclipse.lsp4j.WatchKind;
 import org.eclipse.lsp4j.WorkspaceDiagnosticReport;
 import org.eclipse.lsp4j.WorkspaceDocumentDiagnosticReport;
 import org.eclipse.lsp4j.WorkspaceFolder;
@@ -4772,104 +4765,6 @@ public class ProjectContextProvider {
 			cacheLatestDiagnostics( fpr );
 			publishDiagnostics( uri );
 		} );
-	}
-
-	public void watchLSPConfig() {
-		startConfigWatcher();
-		try {
-			FileSystemWatcher lintWatcher = new FileSystemWatcher();
-			lintWatcher.setGlobPattern( "**/.bxlint.json" );
-			lintWatcher.setKind( WatchKind.Create + WatchKind.Change + WatchKind.Delete );
-
-			FileSystemWatcher boxlangWatcher = new FileSystemWatcher();
-			boxlangWatcher.setGlobPattern( "boxlang.json" );
-			boxlangWatcher.setKind( WatchKind.Create + WatchKind.Change + WatchKind.Delete );
-
-			FileSystemWatcher gitIgnoreWatcher = new FileSystemWatcher();
-			gitIgnoreWatcher.setGlobPattern( "**/.gitignore" );
-			gitIgnoreWatcher.setKind( WatchKind.Create + WatchKind.Change + WatchKind.Delete );
-
-			FileSystemWatcher bxformatWatcher = new FileSystemWatcher();
-			bxformatWatcher.setGlobPattern( "**/.bxformat.json" );
-			bxformatWatcher.setKind( WatchKind.Create + WatchKind.Change + WatchKind.Delete );
-
-			FileSystemWatcher cfformatWatcher = new FileSystemWatcher();
-			cfformatWatcher.setGlobPattern( "**/.cfformat.json" );
-			cfformatWatcher.setKind( WatchKind.Create + WatchKind.Change + WatchKind.Delete );
-
-			DidChangeWatchedFilesRegistrationOptions	options			= new DidChangeWatchedFilesRegistrationOptions(
-			    List.of( lintWatcher, boxlangWatcher, gitIgnoreWatcher, bxformatWatcher, cfformatWatcher ) );
-			Registration								registration	= new Registration( UUID.randomUUID().toString(), "workspace/didChangeWatchedFiles",
-			    options );
-			client.registerCapability( new RegistrationParams( List.of( registration ) ) );
-			App.logger.info( "Registered dynamic file watchers for mapping, formatter, and lint config files" );
-		} catch ( Exception e ) {
-			App.logger.warn( "Failed to register dynamic file watcher", e );
-		}
-	}
-
-	private void startConfigWatcher() {
-		var folders = ortus.boxlang.lsp.workspace.ProjectContextProvider.getInstance().getWorkspaceFolders();
-		if ( folders == null || folders.isEmpty() ) {
-			return;
-		}
-		new Thread( () -> {
-			try {
-				java.nio.file.Path			root	= java.nio.file.Path.of( new java.net.URI( folders.getFirst().getUri() ) );
-				java.nio.file.WatchService	watcher	= root.getFileSystem().newWatchService();
-				registerConfigWatchDirectories( root, watcher );
-				App.logger.info( "Started config watcher at: " + root );
-				while ( true ) {
-					java.nio.file.WatchKey	key			= watcher.take();
-					Path					watchedDir	= ( Path ) key.watchable();
-					for ( var event : key.pollEvents() ) {
-						if ( event.kind() == java.nio.file.StandardWatchEventKinds.OVERFLOW ) {
-							continue;
-						}
-
-						java.nio.file.Path changedPath = watchedDir.resolve( ( java.nio.file.Path ) event.context() );
-						if ( event.kind() == java.nio.file.StandardWatchEventKinds.ENTRY_CREATE && Files.isDirectory( changedPath ) ) {
-							registerConfigWatchDirectories( changedPath, watcher );
-						}
-
-						if ( isWatchedConfigPath( changedPath ) ) {
-							App.logger.info( "Detected config change: " + changedPath + "; refreshing mapping, formatting, and lint state." );
-							ortus.boxlang.lsp.workspace.ProjectContextProvider.getInstance().handleConfigFileChange( changedPath.toUri() );
-						}
-					}
-					if ( !key.reset() ) {
-						App.logger.debug( "Stopping config watch for invalid key: {}", watchedDir );
-					}
-				}
-			} catch ( Exception e ) {
-				App.logger.warn( "Config watcher failure", e );
-			}
-		}, "boxlang-lsp-config-watcher" ).start();
-	}
-
-	private void registerConfigWatchDirectories( Path root, java.nio.file.WatchService watcher ) throws IOException {
-		try ( Stream<Path> stream = Files.walk( root ) ) {
-			stream.filter( Files::isDirectory )
-			    .forEach( path -> registerConfigWatchDirectory( path, watcher ) );
-		}
-	}
-
-	private void registerConfigWatchDirectory( Path directory, java.nio.file.WatchService watcher ) {
-		try {
-			directory.register( watcher, java.nio.file.StandardWatchEventKinds.ENTRY_CREATE, java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY,
-			    java.nio.file.StandardWatchEventKinds.ENTRY_DELETE );
-		} catch ( IOException e ) {
-			App.logger.debug( "Unable to register config watch for {}", directory, e );
-		}
-	}
-
-	private boolean isWatchedConfigPath( Path changedPath ) {
-		String fileName = changedPath.getFileName() == null ? "" : changedPath.getFileName().toString();
-		return fileName.equalsIgnoreCase( LintConfigLoader.CONFIG_FILENAME )
-		    || fileName.equalsIgnoreCase( "boxlang.json" )
-		    || fileName.equalsIgnoreCase( ".gitignore" )
-		    || fileName.equalsIgnoreCase( ".bxformat.json" )
-		    || fileName.equalsIgnoreCase( ".cfformat.json" );
 	}
 
 	private void clearExcludedDiagnostics() {

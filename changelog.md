@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- BLIDE-352 Prefer client config-file watching without duplicate server watchers; fall back on registration failure or unsupported clients, using native FSEvents on macOS, and release watcher resources on shutdown or disconnect.
+
 ## [1.17.0] - 2026-10-16
 
 - BLIDE-347 Add bx:script to tag autocomplete suggestions

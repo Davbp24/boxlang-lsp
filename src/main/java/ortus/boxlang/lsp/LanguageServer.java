@@ -28,6 +28,7 @@ import org.eclipse.lsp4j.services.WorkspaceService;
 
 import ortus.boxlang.lsp.formatting.FormattingCapabilityCoordinator;
 import ortus.boxlang.lsp.lint.LintConfigLoader;
+import ortus.boxlang.lsp.workspace.ConfigFileWatcher;
 import ortus.boxlang.lsp.workspace.ProjectContextProvider;
 import ortus.boxlang.lsp.workspace.SemanticTokensContract;
 
@@ -38,7 +39,10 @@ public class LanguageServer implements org.eclipse.lsp4j.services.LanguageServer
 	private final ProjectContextProvider			projectContextProvider;
 	private final FormattingCapabilityCoordinator	formattingCapabilityCoordinator;
 
+	private final ConfigFileWatcher					configFileWatcher;
+	private LanguageClient							client;
 	private boolean									supportsFileWatch;
+	private volatile boolean						shuttingDown;
 
 	public LanguageServer() {
 		this( createDefaults() );
@@ -63,6 +67,7 @@ public class LanguageServer implements org.eclipse.lsp4j.services.LanguageServer
 		this.projectContextProvider				= projectContextProvider;
 		this.formattingCapabilityCoordinator	= formattingCapabilityCoordinator;
 		this.projectContextProvider.setFormattingCapabilityCoordinator( formattingCapabilityCoordinator );
+		this.configFileWatcher = new ConfigFileWatcher( projectContextProvider::handleConfigFileChange );
 	}
 
 	private record DefaultServices( BoxLangWorkspaceService workspaceService, FormattingCapabilityCoordinator formattingCapabilityCoordinator ) {
@@ -129,13 +134,10 @@ public class LanguageServer implements org.eclipse.lsp4j.services.LanguageServer
 			// as well as enforce the proper order of operations
 			projectContextProvider.setWorkspaceFolders( params.getWorkspaceFolders() );
 
-			// this needs to come before parseWorkspace so that we can watch for changes to the lsp config file
-			if ( params.getCapabilities() != null
+			supportsFileWatch = params.getCapabilities() != null
 			    && params.getCapabilities().getWorkspace() != null
 			    && params.getCapabilities().getWorkspace().getDidChangeWatchedFiles() != null
-			    && params.getCapabilities().getWorkspace().getDidChangeWatchedFiles().getDynamicRegistration() == true ) {
-				supportsFileWatch = true;
-			}
+			    && Boolean.TRUE.equals( params.getCapabilities().getWorkspace().getDidChangeWatchedFiles().getDynamicRegistration() );
 
 			capabilities.setDocumentFormattingProvider( formattingCapabilityCoordinator.shouldAdvertiseFormattingStatically() );
 
@@ -148,12 +150,13 @@ public class LanguageServer implements org.eclipse.lsp4j.services.LanguageServer
 		App.logger.info( "Received initialized notification" );
 		LintConfigLoader.get();
 		workspaceService.loadInitialConfiguration().thenRun( () -> {
+			if ( shuttingDown ) {
+				return;
+			}
 			App.logger.info( "Continuing startup after initial workspace configuration load" );
 			formattingCapabilityCoordinator.refresh( LintConfigLoader.get(), projectContextProvider.getUserSettings() );
 
-			if ( supportsFileWatch ) {
-				projectContextProvider.watchLSPConfig();
-			}
+			configFileWatcher.start( projectContextProvider.getWorkspaceFolders(), client, supportsFileWatch );
 
 			projectContextProvider.recomputeAndPublishDiagnosticsForOpenDocuments();
 			projectContextProvider.parseWorkspace();
@@ -162,14 +165,15 @@ public class LanguageServer implements org.eclipse.lsp4j.services.LanguageServer
 
 	@Override
 	public CompletableFuture<Object> shutdown() {
-		return CompletableFutures.computeAsync( ( cancelChecker ) -> {
-			App.logger.info( "Received shutdown command - shutting down now" );
-			return null;
-		} );
+		shuttingDown = true;
+		configFileWatcher.close();
+		App.logger.info( "Language server config watching stopped" );
+		return CompletableFuture.completedFuture( null );
 	}
 
 	@Override
 	public void exit() {
+		shutdown();
 		App.logger.info( "Received exit command - exiting" );
 		System.exit( 0 );
 	}
@@ -191,7 +195,7 @@ public class LanguageServer implements org.eclipse.lsp4j.services.LanguageServer
 
 	@Override
 	public void connect( LanguageClient client ) {
-
+		this.client = client;
 		workspaceService.setLanguageClient( client );
 		projectContextProvider.setLanguageClient( client );
 		formattingCapabilityCoordinator.setLanguageClient( client );
