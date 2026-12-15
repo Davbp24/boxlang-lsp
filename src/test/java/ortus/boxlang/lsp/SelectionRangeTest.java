@@ -1,6 +1,7 @@
 package ortus.boxlang.lsp;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -454,6 +455,69 @@ public class SelectionRangeTest extends BaseTest {
 		assertThat( ranges ).hasSize( 2 );
 		for ( SelectionRange selection : ranges ) {
 			assertStrictlyNested( selection );
+		}
+	}
+
+	@Test
+	void whitespaceOnlyFileReturnsCaretOnlyRange() throws Exception {
+		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
+		String						uri		= open( svc, write( "whitespace.bxs", "   \n\n\t\n" ) );
+
+		List<SelectionRange>		ranges	= request( svc, uri, new Position( 0, 1 ), new Position( 2, 1 ) );
+
+		assertThat( ranges ).hasSize( 2 );
+		assertCaretOnly( ranges.get( 0 ), new Position( 0, 1 ) );
+		assertCaretOnly( ranges.get( 1 ), new Position( 2, 1 ) );
+	}
+
+	@Test
+	void incompleteMemberArrayAndMethodAccessReturnUsableResults() throws Exception {
+		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
+		String						uri		= open( svc, write( "incompleteAccess.bxs", "var x = foo.bar.\nvar y = items[ 1\nvar z = obj.go( 1, " ) );
+
+		// Half-typed member access, array access and method call: on each receiver and at the end of each line.
+		List<SelectionRange>		ranges	= request( svc, uri,
+		    new Position( 0, 9 ), new Position( 0, 16 ),
+		    new Position( 1, 10 ), new Position( 1, 16 ),
+		    new Position( 2, 9 ), new Position( 2, 19 ) );
+
+		assertThat( ranges ).hasSize( 6 );
+		for ( SelectionRange selection : ranges ) {
+			assertStrictlyNested( selection );
+		}
+	}
+
+	@Test
+	void everyCursorPositionInSampleFilesGivesNestedChainStartingAtCursor() throws Exception {
+		// Sweeps every line and column of real .bx and .bxs files, all sent as one multi-cursor request.
+		// Every answer must be a chain that starts at the cursor and where each step contains the one before.
+		Path memberAccess = write( "memberAccessSweep.bxs",
+		    "var x = foo.bar;\nvar first = data.items[ 1 ].name;\nvar label = Formatter::upper( user.name );\n"
+		        + "var chained = builder\n    .withName( \"Ann\" )\n    .build();\n"
+		        + "var total = orders[ 1 ].lines.sum( ( line ) => line.price * line.qty );\n" );
+
+		for ( Path file : List.of( HOVER_CLASS, SELECTION_BX, SELECTION_BXS, memberAccess ) ) {
+			BoxLangTextDocumentService	svc			= new BoxLangTextDocumentService();
+			String						uri			= open( svc, file );
+			String[]					lines		= Files.readString( file ).split( "\n", -1 );
+
+			List<Position>				positions	= new ArrayList<>();
+			for ( int line = 0; line < lines.length; line++ ) {
+				for ( int character = 0; character <= lines[ line ].length(); character++ ) {
+					positions.add( new Position( line, character ) );
+				}
+			}
+
+			List<SelectionRange> ranges = request( svc, uri, positions.toArray( new Position[ 0 ] ) );
+
+			assertThat( ranges ).hasSize( positions.size() );
+			for ( int i = 0; i < positions.size(); i++ ) {
+				Position	cursor	= positions.get( i );
+				Range		first	= ranges.get( i ).getRange();
+				assertWithMessage( "%s at %s", file.getFileName(), cursor ).that( compare( first.getStart(), cursor ) ).isAtMost( 0 );
+				assertWithMessage( "%s at %s", file.getFileName(), cursor ).that( compare( first.getEnd(), cursor ) ).isAtLeast( 0 );
+				assertStrictlyNested( ranges.get( i ) );
+			}
 		}
 	}
 
