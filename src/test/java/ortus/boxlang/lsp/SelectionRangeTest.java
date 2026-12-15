@@ -541,6 +541,73 @@ public class SelectionRangeTest extends BaseTest {
 		assertThat( ranges.get( 0 ).getRange() ).isEqualTo( range( 0, 21, 0, 22 ) );
 	}
 
+	@Test
+	void receiverStretchNeverRepeatsARangeOrBreaksContainment() throws Exception {
+		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
+		// Bare access statements, where the stretched access can cover exactly the same text as its statement.
+		String						uri		= open( svc, write( "bareAccess.bxs", "foo.bar;\nobj.go( 1 );\nitems[ 1 ];\nFoo::bar;\nreturn a.b;" ) );
+
+		List<SelectionRange>		ranges	= request( svc, uri,
+		    new Position( 0, 1 ), new Position( 0, 5 ),
+		    new Position( 1, 1 ), new Position( 1, 5 ), new Position( 1, 9 ),
+		    new Position( 2, 1 ), new Position( 2, 8 ),
+		    new Position( 3, 1 ), new Position( 3, 6 ),
+		    new Position( 4, 8 ), new Position( 4, 10 ) );
+
+		assertThat( ranges ).hasSize( 11 );
+		for ( SelectionRange selection : ranges ) {
+			assertStrictlyNested( selection );
+		}
+		assertThat( chain( ranges.get( 0 ) ).subList( 0, 2 ) ).containsExactly(
+		    range( 0, 0, 0, 3 ), // foo
+		    range( 0, 0, 0, 7 )  // foo.bar
+		).inOrder();
+		assertThat( chain( ranges.get( 2 ) ).subList( 0, 2 ) ).containsExactly(
+		    range( 1, 0, 1, 3 ),  // obj
+		    range( 1, 0, 1, 11 )  // obj.go( 1 )
+		).inOrder();
+		assertThat( chain( ranges.get( 9 ) ).subList( 0, 2 ) ).containsExactly(
+		    range( 4, 7, 4, 8 ), // a
+		    range( 4, 7, 4, 10 ) // a.b
+		).inOrder();
+	}
+
+	@Test
+	void unsavedEditsAreUsedForTicketExampleAndMemberAccess() throws Exception {
+		BoxLangTextDocumentService	svc		= new BoxLangTextDocumentService();
+		String						uri		= open( svc, SELECTION_BX );
+		List<String>				lines	= new ArrayList<>( List.of( Files.readString( SELECTION_BX ).split( "\n", -1 ) ) );
+
+		// The ticket's manual check: change line 10 to "var c = a - b - 1;" without saving, cursor on "1".
+		lines.set( 9, "    var c = a - b - 1;" );
+		svc.didChange( new DidChangeTextDocumentParams( new VersionedTextDocumentIdentifier( uri, 2 ),
+		    List.of( new TextDocumentContentChangeEvent( String.join( "\n", lines ) ) ) ) );
+
+		List<SelectionRange> ranges = request( svc, uri, new Position( 9, 20 ) );
+		assertThat( chain( ranges.get( 0 ) ) ).containsExactly(
+		    range( 9, 20, 9, 21 ), // 1
+		    range( 9, 12, 9, 21 ), // a - b - 1
+		    range( 9, 8, 9, 21 ),  // c = a - b - 1
+		    range( 9, 4, 9, 21 ),  // var c = a - b - 1
+		    range( 7, 1, 12, 1 ),  // function subtract( a, b ) { ... }
+		    range( 6, 0, 13, 1 )   // class { ... }
+		).inOrder();
+
+		// Member access typed into the editor but never saved also starts at its receiver.
+		lines.set( 9, "    var c = a.total - b;" );
+		svc.didChange( new DidChangeTextDocumentParams( new VersionedTextDocumentIdentifier( uri, 3 ),
+		    List.of( new TextDocumentContentChangeEvent( String.join( "\n", lines ) ) ) ) );
+
+		ranges = request( svc, uri, new Position( 9, 12 ) );
+		assertThat( chain( ranges.get( 0 ) ).subList( 0, 3 ) ).containsExactly(
+		    range( 9, 12, 9, 13 ), // a
+		    range( 9, 12, 9, 19 ), // a.total
+		    range( 9, 12, 9, 23 )  // a.total - b
+		).inOrder();
+		assertStrictlyNested( ranges.get( 0 ) );
+		assertThat( Files.readString( SELECTION_BX ) ).contains( "var c = a - b;" );
+	}
+
 	private Path write( String name, String content ) throws Exception {
 		Path file = tempDir.resolve( name );
 		Files.writeString( file, content );
